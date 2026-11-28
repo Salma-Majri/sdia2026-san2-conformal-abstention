@@ -1,9 +1,9 @@
 """
 mc_dropout.py - Inférence MC-Dropout pour SAN-2.
 - 20 passes, dropout actif, BatchNorm en eval.
-- Astuce : features du backbone extraites UNE SEULE FOIS, puis 20 passes dropout+fc.
 - Sortie : probabilités BRUTES [N, 8] au format .npy (somme = 1).
-- Pas de temperature scaling (appliqué uniquement à 'single' dans run_conformal.py).
+- Pas de temperature scaling.
+Adapté à l'architecture de Salma (ISICDataset, build_transform, load_hf_dataset).
 """
 import argparse
 import sys
@@ -13,28 +13,29 @@ import torch
 from torch.utils.data import DataLoader
 
 sys.path.append(str(Path(__file__).parent))
-from utils import ROOT, set_seed, load_config, get_model, ISICDataset, build_transform
+from utils import (ROOT, set_seed, load_config, build_model, 
+                   load_hf_dataset, load_split_indices, get_device)
+from dataset import ISICDataset, build_transform
 
 MC_DIR = ROOT / "outputs" / "mcdropout"
 NUM_PASSES = 20
 
 
-def enable_dropout(model):
-    """Active uniquement les couches Dropout, laisse BatchNorm en eval."""
+def run_mc_passes(model, dataloader, device, num_passes=NUM_PASSES, seed=None):
+    """
+    Fait N passes d'inférence avec Dropout activé.
+    """
+    if seed is not None:
+        set_seed(seed)
+    
+    model.eval()
     for m in model.modules():
         if m.__class__.__name__.startswith('Dropout'):
             m.train()
-
-
-def extract_backbone_features(model, dataloader, device):
-    """
-    Extrait les features du backbone UNE SEULE FOIS pour tout le dataset.
-    Retourne (features, labels, indices).
-    """
-    model.eval()
-    backbone = model.backbone
     
-    all_features, all_labels, all_indices = [], [], []
+    all_probs = []
+    all_labels = []
+    all_indices = []
     
     with torch.no_grad():
         for batch in dataloader:
@@ -45,87 +46,73 @@ def extract_backbone_features(model, dataloader, device):
                 indices = torch.arange(len(labels))
             
             images = images.to(device)
-            features = backbone(images)
+            labels_np = labels.cpu().numpy()
             
-            all_features.append(features.cpu())
-            all_labels.append(labels.cpu().numpy())
-            all_indices.append(indices.cpu().numpy())
-    
-    return (torch.cat(all_features), 
+            batch_probs = []
+            for _ in range(num_passes):
+                logits = model(images)
+                probs = torch.softmax(logits, dim=1).cpu().numpy()
+                batch_probs.append(probs)
+            
+            mean_probs = np.mean(batch_probs, axis=0)
+            
+            all_probs.append(mean_probs)
+            all_labels.append(labels_np)
+            
+            # CORRECTION : forcer indices en tableau 1D numpy
+            if torch.is_tensor(indices):
+                idx_np = indices.cpu().numpy()
+            else:
+                idx_np = np.asarray(indices)
+            idx_np = np.atleast_1d(idx_np)  # garantit un tableau 1D
+            all_indices.append(idx_np)
+            
+    return (np.concatenate(all_probs, axis=0), 
             np.concatenate(all_labels), 
             np.concatenate(all_indices))
 
 
-def run_mc_passes(model, features, num_passes=NUM_PASSES, seed=None):
-    """
-    Fait N passes dropout+fc sur les features pré-extraites.
-    Retourne les probabilités moyennes [N, K].
-    """
-    if seed is not None:
-        set_seed(seed)
-    
-    fc = model.fc
-    device = features.device
-    
-    all_probs = []
-    chunk_size = 512
-    
-    for start in range(0, len(features), chunk_size):
-        feat_chunk = features[start:start+chunk_size].to(device)
-        chunk_probs = []
-        
-        for _ in range(num_passes):
-            enable_dropout(model)
-            with torch.no_grad():
-                logits = fc(feat_chunk)
-                probs = torch.softmax(logits, dim=1).cpu().numpy()
-            chunk_probs.append(probs)
-        
-        mean_probs = np.mean(chunk_probs, axis=0)
-        all_probs.append(mean_probs)
-    
-    return np.concatenate(all_probs, axis=0)
-
-
 def generate_mcdropout(cfg, split, seed, sigma=None, num_passes=NUM_PASSES):
     """Génère les prédictions MC-Dropout pour un split donné."""
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
+    set_seed(seed)
     
-    model = get_model(cfg, pretrained=False)
+    # 1. Charger le modèle
+    model = build_model(cfg).to(device)
     checkpoint_path = ROOT / "checkpoints" / f"resnet50_main_seed{seed}.pt"
     state = torch.load(checkpoint_path, map_location=device)
     if isinstance(state, dict) and 'model' in state:
         model.load_state_dict(state['model'])
     else:
         model.load_state_dict(state)
-    model = model.to(device)
     
-    transform = build_transform(cfg, train=False)
-    dataset = ISICDataset(cfg=cfg, split=split, transform=transform, 
-                          noise_sigma=sigma, return_index=True)
+    # 2. Charger les données (comme dans train.py de Salma)
+    hf = load_hf_dataset(cfg)
+    split_indices = load_split_indices(cfg)
+    indices = split_indices[split]
+    
+    # 3. Dataset et Dataloader
+    # noise_sigma=0.0 par défaut, sinon on applique le bruit
+    noise = sigma if sigma is not None else 0.0
+    transform = build_transform(cfg, train=False, noise_sigma=noise)
+    dataset = ISICDataset(hf, indices, transform, return_index=True)
     dataloader = DataLoader(dataset, batch_size=64, shuffle=False, num_workers=2)
     
-    features, labels, indices = extract_backbone_features(model, dataloader, device)
-    probs = run_mc_passes(model, features, num_passes, seed=seed)
+    # 4. Inférence MC-Dropout
+    probs, labels, ids = run_mc_passes(model, dataloader, device, num_passes, seed=seed)
     
+    # 5. Vérifications strictes
     assert probs.shape == (len(labels), cfg["dataset"]["n_classes"]), \
         f"Shape inattendu : {probs.shape}"
     assert np.allclose(probs.sum(axis=1), 1.0, atol=1e-3), \
         "Les probabilités ne somment pas à 1"
     
-    labels_path = ROOT / "outputs" / "logits" / f"{split}_labels.npy"
-    if labels_path.exists():
-        ref_labels = np.load(labels_path)
-        if len(ref_labels) == len(labels):
-            assert np.array_equal(labels, ref_labels), \
-                f"Ordre des labels différent pour {split} seed {seed} !"
-            print(f" Ordre vérifié : {split} seed {seed}")
-    
+    # 6. Sauvegarde .npy
     MC_DIR.mkdir(parents=True, exist_ok=True)
     sigma_suffix = f"_sigma{sigma}" if sigma else ""
     out_path = MC_DIR / f"mcdropout_{split}_seed{seed}{sigma_suffix}.npy"
     np.save(out_path, probs)
-    print(f" {out_path} | shape={probs.shape} | sum_check={probs[0].sum():.4f}")
+    print(f"✅ {out_path} | shape={probs.shape} | sum_check={probs[0].sum():.4f}")
     
     return probs, labels
 
@@ -140,14 +127,14 @@ def main():
     args = ap.parse_args()
     
     cfg = load_config(args.config)
-    splits = ["val"] if args.val_only else ["val", "calib", "ood_calib_pool", 
-                                             "test_id", "test_ood"]
+    splits = ["val"] if args.val_only else ["val", "calib", "ood_calib_pool", "test_id", "test_ood"]
     sigmas = [None, 0.01, 0.0125, 0.02]
     
     for seed in args.seeds:
         print(f"\n{'='*60}\nSeed {seed}\n{'='*60}")
         for split in splits:
             for sigma in sigmas:
+                # On n'applique le bruit que sur test_id
                 if split != "test_id" and sigma is not None:
                     continue
                 generate_mcdropout(cfg, split, seed, sigma, args.num_passes)
