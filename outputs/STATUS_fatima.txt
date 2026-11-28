@@ -1,0 +1,3 @@
+MC-Dropout et Ensembles generes sur Colab T4 le 28/11.
+24 fichiers mcdropout + 8 fichiers ensembles.
+En attente du run final du 29/11.
