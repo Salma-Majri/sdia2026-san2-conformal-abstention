@@ -81,5 +81,19 @@ def risk_coverage_curve(probs: np.ndarray, labels: np.ndarray, n_points: int = 5
         risk, cov = selective_risk(probs, labels, t)
         risks.append(risk)
         coverages.append(cov)
-        
+
     return np.array(coverages), np.array(risks)
+
+
+def mutual_information_multi_seed(probs_per_seed: List[np.ndarray]) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Incertitude épistémique via MI multi-seed (désaccord entre modèles).
+    probs_per_seed : liste de tableaux [N, K], un par seed.
+    MI = H[moyenne] - moyenne(H[seed])  -> élevé = les seeds divergent (cas OOD).
+    """
+    stack = np.stack(probs_per_seed, axis=1)          # [N, S, K]
+    mean_probs = stack.mean(axis=1)                    # [N, K]
+    pe = shannon_entropy(mean_probs)                   # entropie de la moyenne
+    ee = np.mean(shannon_entropy(stack.reshape(-1, stack.shape[2])).reshape(stack.shape[0], -1), axis=1)
+    mi = np.clip(pe - ee, 0.0, None)                   # MI >= 0
+    return mi, pe
