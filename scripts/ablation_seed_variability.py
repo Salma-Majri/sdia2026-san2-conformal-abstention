@@ -6,9 +6,10 @@ import sys
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
+ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.append(str(Path(__file__).parent.parent / "src"))
-from utils import ROOT
+
 from uncertainty_metrics import expected_calibration_error, shannon_entropy
 
 MCD_DIR = ROOT / "outputs" / "mcdropout"

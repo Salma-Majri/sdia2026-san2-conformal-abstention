@@ -1,83 +1,82 @@
 """
-extract_results.py - Extrait les métriques clés du run final pour l'article.
+extract_results.py - Metriques cles du run final (moyenne +- std sur les seeds).
+Lit les JSON officiels produits par run_all.sh.
 """
 import json
 from pathlib import Path
-import sys
+import numpy as np
 
-sys.path.append(str(Path(__file__).parent.parent / "src"))
-from utils import ROOT
+ROOT = Path(__file__).resolve().parents[1]
+RES = ROOT / "outputs" / "results"
+FILES = [RES / "final_conformal.json", RES / "final_conformal_mcdropout-ensemble.json"]
+METHODS = ["single", "mcdropout", "ensemble"]
 
-RESULTS_PATH = ROOT / "outputs" / "results" / "final_conformal_single-mcdropout-ensemble.json"
+
+def load():
+    pm, cf = [], []
+    for p in FILES:
+        if not p.exists():
+            print(f"[WARN] absent : {p.name}")
+            continue
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        pm += d["probs_metrics"]
+        cf += d["conformal"]
+    return pm, cf
+
+
+def ms(vals):
+    v = np.array(vals, dtype=float)
+    return v.mean(), (v.std(ddof=1) if len(v) > 1 else 0.0), len(v)
+
+
+def clean(r):
+    return not r.get("sigma")
+
 
 def main():
-    with open(RESULTS_PATH, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    
-    print("=" * 80)
-    print("RÉSULTATS CLÉS - PROJET SAN-2")
-    print("=" * 80)
-    
-    # 1. Accuracy et ECE sur test_id
+    pm, cf = load()
+    print("=" * 70)
+    print("RESULTATS CLES - SAN-2 (moyenne +- std sur les seeds, n = nb seeds)")
+    print("=" * 70)
+
     print("\n1. ACCURACY & ECE sur test_id (sans bruit)")
-    print(f"{'Méthode':<12} {'Accuracy':>10} {'ECE':>10}")
-    print("-" * 35)
-    
-    prob_metrics = data["probs_metrics"]
-    for method in ["single", "mcdropout", "ensemble"]:
-        rows = [r for r in prob_metrics if r["method"] == method and r["split"] == "test_id"]
+    for m in METHODS:
+        rows = [r for r in pm if r["method"] == m and r["split"] == "test_id" and clean(r)]
         if rows:
-            acc = rows[0]["acc"]
-            ece = rows[0]["ece"]
-            print(f"{method:<12} {acc:>10.3f} {ece:>10.3f}")
-    
-    # 2. Couverture sur test_id (alpha=0.1)
-    print("\n2. COUVERTURE sur test_id (alpha=0.1, cible=0.90)")
-    print(f"{'Méthode':<12} {'Couverture':>12} {'Taille':>8} {'Risque_sel':>12}")
-    print("-" * 50)
-    
-    conformal_rows = data["conformal"]
-    for method in ["single", "mcdropout", "ensemble"]:
-        rows = [r for r in conformal_rows 
-                if r["method"] == method 
-                and r["split"] == "test_id" 
-                and r["alpha"] == 0.1
-                and r["source"] == "id"
-                and r["score"] == "lac"
-                and r["conditioning"] == "marginal"]
+            a, sa, n = ms([r["acc"] for r in rows])
+            e, se, _ = ms([r["ece"] for r in rows])
+            print(f"{m:<10} acc {a:.3f} +- {sa:.3f}   ECE {e:.3f} +- {se:.3f}   (n={n})")
+
+    print("\n2. COUVERTURE test_id (LAC marginal, source id, alpha=0.1, cible 0.90)")
+    for m in METHODS:
+        rows = [r for r in cf if r["method"] == m and r["split"] == "test_id"
+                and r["alpha"] == 0.1 and r["source"] == "id"
+                and r["score"] == "lac" and r["conditioning"] == "marginal"
+                and clean(r) and r.get("n_ood") in (None, 0)]
         if rows:
-            r = rows[0]
-            print(f"{method:<12} {r['coverage']:>12.3f} {r['mean_set_size']:>8.2f} {r['selective_risk']:>12.3f}")
-    
-    # 3. Impact du bruit fort (sigma=0.02)
-    print("\n3. IMPACT DU BRUIT FORT (sigma=0.02)")
-    print(f"{'Méthode':<12} {'Accuracy':>10} {'Chute':>10}")
-    print("-" * 35)
-    
-    for method in ["single", "mcdropout", "ensemble"]:
-        rows_clean = [r for r in prob_metrics if r["method"] == method and r["split"] == "test_id"]
-        rows_noise = [r for r in prob_metrics if r["method"] == method and r["split"] == "test_id" and r["sigma"] == 0.02]
-        if rows_clean and rows_noise:
-            acc_clean = rows_clean[0]["acc"]
-            acc_noise = rows_noise[0]["acc"]
-            drop = acc_clean - acc_noise
-            print(f"{method:<12} {acc_noise:>10.3f} {-drop:>9.1%}")
-    
-    # 4. OOD (Centre 3)
-    print("\n4. PERFORMANCE OOD (Centre 3)")
-    print(f"{'Méthode':<12} {'Accuracy':>10} {'ECE':>10}")
-    print("-" * 35)
-    
-    for method in ["single", "mcdropout", "ensemble"]:
-        rows = [r for r in prob_metrics if r["method"] == method and r["split"] == "test_ood"]
+            c, sc, n = ms([r["coverage"] for r in rows])
+            s, _, _ = ms([r["mean_set_size"] for r in rows])
+            k, _, _ = ms([r["selective_risk"] for r in rows])
+            print(f"{m:<10} cov {c:.3f} +- {sc:.3f}   taille {s:.2f}   risque_sel {k:.3f}   (n={n})")
+
+    print("\n3. BRUIT FORT (sigma=0.02) : accuracy et chute vs sans bruit")
+    for m in METHODS:
+        c0 = [r["acc"] for r in pm if r["method"] == m and r["split"] == "test_id" and clean(r)]
+        c1 = [r["acc"] for r in pm if r["method"] == m and r["split"] == "test_id" and r.get("sigma") == 0.02]
+        if c0 and c1:
+            a1 = np.mean(c1)
+            print(f"{m:<10} acc {a1:.3f}   chute {a1 - np.mean(c0):+.1%}")
+
+    print("\n4. OOD (centre 3)")
+    for m in METHODS:
+        rows = [r for r in pm if r["method"] == m and r["split"] == "test_ood"]
         if rows:
-            acc = rows[0]["acc"]
-            ece = rows[0]["ece"]
-            print(f"{method:<12} {acc:>10.3f} {ece:>10.3f}")
-    
-    print("\n" + "=" * 80)
-    print("CONCLUSION : L'Ensemble booste l'accuracy de +4.5% et reste le plus robuste en OOD.")
-    print("=" * 80)
+            a, sa, n = ms([r["acc"] for r in rows])
+            e, se, _ = ms([r["ece"] for r in rows])
+            print(f"{m:<10} acc {a:.3f} +- {sa:.3f}   ECE {e:.3f} +- {se:.3f}   (n={n})")
+    print("=" * 70)
+
 
 if __name__ == "__main__":
     main()
