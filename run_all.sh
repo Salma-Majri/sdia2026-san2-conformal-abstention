@@ -88,6 +88,7 @@ if [ ! -d outputs/mcdropout ] || [ ! -d outputs/ensembles ]; then
   echo "(MC-Dropout / ensembles : fichiers absents, etape sautee)"
 fi
 
+
 # ---------------------------------------------------------------------
 step "7/8 Prediction conforme : run final et ablations (UNE execution chacun)"
 # ---------------------------------------------------------------------
@@ -101,13 +102,12 @@ run_final() {   # $1 = fichier de sortie attendu, reste = arguments
     $PY src/run_conformal.py --mode final "$@"
   fi
 }
+
 run_final outputs/results/final_conformal.json
 run_final outputs/results/final_conformal_no_ts.json --no_ts
 run_final outputs/results/final_conformal_nood50-100-361.json --n_ood 50 100 361
-# NB : ne pas ajouter "single" ici : il est deja evalue ci-dessus, et le test ne se lit qu'une fois.
-if [ -d outputs/mcdropout ] && [ -d outputs/ensembles ]; then
-  run_final outputs/results/final_conformal_mcdropout-ensemble.json --methods mcdropout ensemble
-fi
+run_final outputs/results/final_conformal_single-mcdropout-ensemble.json --methods single mcdropout ensemble
+
 
 # ---------------------------------------------------------------------
 step "8/8 Figures et tableau alpha"
