@@ -1,0 +1,75 @@
+STATUS - Salma Majri (SAN-2, FED-ISIC 2019)
+Branche : salma/training-conformal
+Derniere mise a jour : 2026-12-05
+==============================================================================
+
+1. PERIMETRE
+------------------------------------------------------------------------------
+Pipeline de bout en bout : donnees, splits, entrainement, logits, metriques,
+prediction conforme, decalages, ablations, figures conformes, tableau alpha,
+automatisation (run_all.sh), README.
+
+2. CE QUI EST FAIT
+------------------------------------------------------------------------------
+Donnees et protocole
+  [x] Telechargement a revision figee, splits (centre OOD = 3, seed 0)
+  [x] Protocole v1.1 fige (configs/protocol.yaml, docs/protocol.md)
+  [x] Pilote du bruit sur val, sigma_levels fixes : 0.01 / 0.0125 / 0.02
+
+Modeles
+  [x] ResNet-50, seeds 0, 1, 2 (meilleure epoque sur val_loss)
+  [x] Extraction des logits (sans bruit, et test_id bruite)
+  [x] Metriques (accuracy, F1, NLL, ECE) et temperature scaling (un T par seed)
+
+Prediction conforme (src/conformal.py, src/run_conformal.py)
+  [x] LAC et APS, marginal et par classe (repli sur le quantile global si
+      moins de 20 echantillons de calibration pour une classe)
+  [x] Sources de calibration : id, ood_few_shot, mixed
+  [x] alpha = 0.10 (principal), 0.05 et 0.20 (sensibilite)
+  [x] Abstention = taille d'ensemble differente de 1 ; risque selectif
+
+Decalages (src/shifts.py)
+  [x] Bruit d'acquisition (test_id uniquement)
+  [x] Nouveau centre (test_ood)
+  [x] Sous-population rare (centres 4, 5 ; classes 3, 5, 6, 7 ; groupes de
+      moins de 30 images marques "indicatif")
+  [x] Desequilibre de prevalence (200 tirages de 1680 ; uniform, inverse,
+      rare_boost ; calibration inchangee)
+
+Runs finaux (une execution chacun)
+  [x] final_conformal.json                     (single)
+  [x] final_conformal_no_ts.json               (ablation sans temperature scaling)
+  [x] final_conformal_nood50-100-361.json      (ablation taille calibration OOD)
+  [x] final_conformal_mcdropout-ensemble.json  (MC-Dropout et ensembles)
+
+Figures et tableaux
+  [x] 9 figures conformal_*.png (scripts/make_conformal_figures.py)
+  [x] alpha_table_{id,mixed,ood_few_shot}.csv / .md (scripts/alpha_table.py)
+
+Livrables techniques
+  [x] run_all.sh (une commande, relancable, saute les etapes deja faites)
+  [x] README.md
+  [x] Integration de la branche de Fatima (merge dans salma/training-conformal)
+
+3. RESULTATS CLES (moyenne sur 3 seeds, alpha = 0.10, calibration ID)
+------------------------------------------------------------------------------
+Modeles            accuracy test_id   accuracy OOD   ECE test_id
+  single           0.759 +- 0.012     0.541 +- 0.018   0.025
+  mcdropout        0.759 +- 0.010     0.543 +- 0.013   0.051
+  ensemble         0.804              0.566            0.040
+
+LAC marginal       couverture   abstention
+  test_id          0.903        0.439
+  bruit 0.02       0.773        0.399
+  test_ood         0.725        0.577
+
+- Le bruit baisse la couverture sans augmenter l'abstention ; le risque
+  selectif monte.
+- Nouveau centre : la calibration ID ne tient pas la garantie (LAC) ou
+  sur-couvre (APS marginal 0.940, taille 4.2).
+- Calibration OOD few-shot : couverture environ 0.88-0.90, abstention 86-90 %.
+- Desequilibre de prevalence : la couverture marginale se degrade, la
+  couverture par classe reste proche de 0.90.
+- Temperature scaling : ameliore l'ECE, pas la couverture.
+- Ensemble : meilleure accuracy, mais couverture OOD non corrigee (LAC
+  marginal 0.705) et chute la plus forte sous bruit (-13.2 pts).
