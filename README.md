@@ -122,11 +122,11 @@ bash run_all.sh
 - [x] Expérience principale : ID, bruit d'acquisition, nouveau centre
 - [x] Décalage : sous-population rare & déséquilibre de prévalence
 - [x] Ablations conformes
-- [ ] MC-Dropout
-- [ ] Ensembles
-- [ ] Ablations
-- [ ] Analyse des erreurs et figures
-- [ ] Article
+- [x] MC-Dropout
+- [x] Ensembles
+- [x] Ablations
+- [x] Analyse des erreurs et figures
+- [x] Article
 
 ## Équipe
 
