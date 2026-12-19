@@ -27,7 +27,9 @@ Projet de fin de module, IA avancée (Master SDIA, ENSET Mohammedia, 2026-2027)
 
 ## Données
 
-FED-ISIC 2019 (`flwrlabs/fed-isic2019`, Hugging Face), **18 597** images dermoscopiques, **8** classes, **6** centres. Seul le split HF `train` est utilisé. Les images ne sont pas redistribuées dans ce dépôt (licence ISIC) : elles sont téléchargées par script, à une révision figée dans `configs/protocol.yaml`.
+**Données :** FED-ISIC 2019 ([Hugging Face — flwrlabs/fed-isic2019](https://huggingface.co/datasets/flwrlabs/fed-isic2019)), 18 597 images dermoscopiques, 8 classes, 6 centres. Seul le split HF `train` est utilisé.  
+
+**Licence & redistribution :** soumises aux conditions de la [plateforme ISIC](https://www.isic-archive.com/) (et à la fiche du jeu de données sur Hugging Face). Les images ne sont pas redistribuées dans ce dépôt : elles sont récupérées via script (`src/splits.py` / `src/dataset.py`) à la révision figée dans `configs/protocol.yaml` (`d1457caea44f57dfe855bcf67e2ec09bb06781e9`)
 
 Centre OOD principal : **3** (jamais vu à l'entraînement). L'entraînement est centralisé : le caractère multi-centres du jeu sert à créer un décalage de domaine réel.
 
